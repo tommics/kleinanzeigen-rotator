@@ -238,3 +238,11 @@ def test_real_chromium_keeps_login_and_ignores_stale_lock(r, tmp_path):
     cookies = r.browser_command("Storage.getCookies")["result"]["cookies"]
     r.stop_browser(proc)
     assert [c["value"] for c in cookies if c["name"] == "login"] == ["ja"]
+
+
+def test_files_of_sold_items_are_removed_after_30_days(r):
+    account(r, (1, "Lampe", 100, 2), (2, "Stuhl", 50, 2)); r.sync()
+    a = acc(r)["ads"]; del a["1"]; change(r, ads=a); r.sync()
+    assert item(r)["status"] == "ended" and (r.ORIG / "1").exists()
+    item(r)["ended"] = days(31); r.sync()
+    assert set(r.state["items"]) == {"2"} and not (r.ORIG / "1").exists() and not r.find_ad(1)[0] and (r.ORIG / "2").exists()

@@ -38,9 +38,10 @@ PORT = int(os.environ.get("ROTATOR_PORT", "8099"))
 ALLOWED = set(os.environ.get("ROTATOR_ALLOWED", "172.30.32.2").split(","))
 USER_WAIT = int(os.environ.get("ROTATOR_USER_WAIT", "2700"))  # Sekunden Wartezeit auf Captcha/Login
 BOT_TIMEOUT = 3600
-DEBUG_PORT = 9222  # nur innerhalb des Containers erreichbar
+DEBUG_PORT = int(os.environ.get("ROTATOR_DEBUG_PORT", "9222"))  # nur innerhalb des Containers erreichbar
 BROWSER_WAIT = 120  # Sekunden, der erste Start auf einem Raspberry Pi dauert
 MAX_FAILS = 3
+KEEP_ENDED_DAYS = 30  # so lange bleiben verkaufte Artikel sichtbar, danach werden ihre Bilder gelöscht
 
 ADS, OLD, ORIG = DATA / "ads", DATA / "old", DATA / "originals"
 STATE, LOG = DATA / "state.json", DATA / "rotator.log"
@@ -185,7 +186,7 @@ def start_browser():
     with log_path.open("w") as out:
         proc = subprocess.Popen(
             [CHROMIUM, f"--remote-debugging-port={DEBUG_PORT}", f"--user-data-dir={profile}", "--disable-dev-shm-usage",
-             "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-search-engine-choice-screen",
+             "--disk-cache-size=52428800", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-search-engine-choice-screen",
              "--window-size=1280,860", "about:blank"],
             stdin=subprocess.DEVNULL, stdout=out, stderr=out, cwd=DATA, env=env, start_new_session=True)
     while time.time() - started < BROWSER_WAIT and proc.poll() is None and not job["cancel"]:
@@ -455,6 +456,17 @@ def clean_up_old(online):
         bot("delete", f"--ads={','.join(delete)}", config="config-old.yaml")
 
 
+def forget_ended():
+    """Löscht Dateien längst verkaufter Artikel, damit die Speicherkarte nicht vollläuft."""
+    limit = (datetime.now() - timedelta(days=KEEP_ENDED_DAYS)).isoformat()
+    in_use = {info["key"] for info in state["old"].values()}
+    for key, item in list(state["items"].items()):
+        if item["status"] == "ended" and key not in in_use and (item.get("ended") or limit) < limit:
+            remove_ad(item["id"])
+            shutil.rmtree(ORIG / key, ignore_errors=True)
+            del state["items"][key]
+
+
 def sync():
     """Gleicht mit dem Konto ab: Verkauftes beenden, Reserviertes merken, Neues importieren."""
     online = fetch_online()
@@ -465,6 +477,8 @@ def sync():
                 if status == "ended":
                     log(f"„{item['title']}“ ist nicht mehr online (verkauft oder gelöscht) und wird nicht neu eingestellt.")
                 item["status"] = status
+                item["ended"] = datetime.now().isoformat() if status == "ended" else None
+        forget_ended()
     clean_up_old(online)
     known = {item["id"] for item in state["items"].values()}  # erst jetzt, clean_up_old kann IDs zurücksetzen
     new = [i for i, ad in online.items()
@@ -791,6 +805,8 @@ def main():
     write_configs()
     state.update(load_state())
     save()
+    if LOG.exists():  # Protokoll begrenzen
+        LOG.write_text("\n".join(LOG.read_text().splitlines()[-1000:]) + "\n")
     threading.Thread(target=scheduler, daemon=True).start()
     log("Kleinanzeigen Rotator gestartet.")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
