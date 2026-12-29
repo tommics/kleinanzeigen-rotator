@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kleinanzeigen</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f5f2;--card:#fff;--fg:#1d2419;--mut:#62695c;--line:#dfe2da;--acc:#3f7000;--on:#fff;--warn:#8a4b00;--warnbg:#fff1dc}
+@media(prefers-color-scheme:dark){:root{--bg:#141612;--card:#1f221c;--fg:#eceee8;--mut:#a3aa9b;--line:#363a31;--acc:#a5dc55;--on:#15200a;--warn:#ffc67d;--warnbg:#38290f}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:16px}h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0;overflow-wrap:anywhere}
+p{margin:0}.mut{color:var(--mut);font-size:14px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:12px}
+.item{display:grid;grid-template-columns:76px minmax(0,1fr);gap:12px}.item img{width:76px;height:76px;object-fit:cover;border-radius:8px;background:var(--line)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+button,a.btn{font:inherit;min-height:44px;padding:8px 14px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--fg);text-decoration:none;cursor:pointer}
+.pri{background:var(--acc)!important;color:var(--on)!important;border-color:var(--acc)!important}button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input[type=number]{font:inherit;width:92px;min-height:44px;padding:6px 8px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--acc)}label{display:inline-flex;gap:8px;align-items:center}
+.warn{background:var(--warnbg);color:var(--warn);border-color:transparent}.warn button,.warn a.btn{border-color:currentColor;color:inherit}
+.price{font-variant-numeric:tabular-nums;margin-top:2px}.ended{opacity:.6}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:10px 0 0}
+</style></head><body><main>
+<h1>Kleinanzeigen</h1><p class="mut" id="sum">Lädt …</p>
+<div id="alerts"></div>
+<div class="card"><label><input type="checkbox" id="live"> <strong>Automatik aktiv</strong></label>
+<p class="mut" id="livetext"></p>
+<div class="row"><button id="run">Jetzt ausführen</button><button id="sync">Abgleichen</button><button id="login">Anmelden</button></div></div>
+<div id="items"></div>
+<details class="card"><summary>Protokoll</summary><pre id="log"></pre></details>
+</main><script>
+const $=id=>document.getElementById(id);let S,priceInfo={};
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids.filter(k=>k!=null));return e}
+async function call(name,body){try{const r=await fetch(name==='state'?'api/state':'api/'+name,name==='state'?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+ const j=await r.json();if(!r.ok)throw Error(j.error||'Fehler');return j}catch(e){if(name!=='state')alert(e.message);return null}}
+async function act(name,body){const j=await call(name,body);if(j){S=j;draw()}}
+const vnc=()=>'http://'+location.hostname+':6080';
+function draw(){
+ $('sum').textContent=`Täglich um ${S.time} Uhr · alle ${S.interval} Tage neu · je −${S.percent} % · noch ${Math.max(0,S.quota_left)} von ${S.quota} Anzeigen in 30 Tagen`;
+ $('live').checked=S.live;$('livetext').textContent=S.live?'Fällige Artikel werden wirklich neu eingestellt.':'Testmodus: Im Protokoll steht nur, was passieren würde.';
+ for(const b of['run','sync','login'])$(b).disabled=!!S.job||!S.configured;
+ const a=[];
+ if(!S.configured)a.push(el('div',{className:'card warn'},'Bitte Benutzername und Passwort in der Konfiguration des Add-ons eintragen und es neu starten.'));
+ if(S.needs_user)a.push(el('div',{className:'card warn'},el('strong',{},'Kleinanzeigen braucht dich'),
+  el('p',{},'Öffne den Browser im Heimnetz, erledige Anmeldung, Captcha oder SMS-Code und tippe dann auf „Fertig“.'),
+  el('p',{className:'mut'},`Benutzer: user · Passwort: ${S.vnc_password}`),
+  el('div',{className:'row'},el('a',{className:'btn',href:vnc(),target:'_blank',rel:'noopener'},'Browser öffnen'),
+   el('button',{className:'pri',onclick:()=>act('continue')},'Fertig'),el('button',{onclick:()=>act('cancel')},'Abbrechen'))));
+ else if(S.job)a.push(el('div',{className:'card'},`${S.job} läuft …`,el('div',{className:'row'},el('button',{onclick:()=>act('cancel')},'Abbrechen'))));
+ $('alerts').replaceChildren(...a);
+ $('items').replaceChildren(...(S.items.length?S.items.map(card):[el('div',{className:'card mut'},'Noch keine Artikel. Melde dich an und tippe auf „Abgleichen“.')]));
+ $('log').textContent=S.log.slice().reverse().join('\n')}
+function card(i){
+ const ended=i.status==='ended',st=ended?'Verkauft oder gelöscht':i.status==='reserved'?'Reserviert, pausiert solange':i.status!=='active'?`Status: ${i.status}`:i.enabled?`Nächste Runde ab ${i.due}`+(i.next_price?` für ${i.next_price} €`:''):'Automatik pausiert';
+ const box=el('div',{},el('h2',{},i.title),el('p',{className:'price'},i.price?`${i.price} €`+(i.start_price&&i.start_price!==i.price?` (Start ${i.start_price} €)`:''):'Ohne festen Preis'),
+  el('p',{className:'mut'},st+(i.rounds?` · ${i.rounds}× neu eingestellt`:'')));
+ if(!ended){
+  if(i.price){const f=el('input',{type:'number',min:1,step:1,value:i.floor,inputMode:'numeric',onchange:e=>act('item',{key:i.key,floor:e.target.valueAsNumber})});
+   box.append(el('div',{className:'row'},el('label',{},'Mindestpreis €',f)))}
+  box.append(el('div',{className:'row'},el('label',{},el('input',{type:'checkbox',checked:i.enabled,onchange:e=>act('item',{key:i.key,enabled:e.target.checked})}),'Automatisch'),
+   i.price?el('button',{onclick:e=>check(i,e.target)},'Preis prüfen'):null,
+   i.new_price?el('button',{onclick:()=>act('item',{key:i.key,new_price:null})},'Preisvorgabe entfernen'):null));
+  const p=priceInfo[i.key];
+  if(p){const s=p.stats;box.append(el('p',{className:'mut',style:'margin-top:10px'},s?`${s.count} ähnliche Angebote: meist ${s.low}–${s.high} €, Mitte ${s.median} €. Das sind Wunschpreise, verkauft wird oft darunter.`:'Kein automatischer Vergleich möglich. Schau bitte selbst nach:'),
+   el('div',{className:'row'},el('a',{className:'btn',href:p.url,target:'_blank',rel:'noopener'},'Angebote ansehen'),
+    s?el('button',{className:'pri',onclick:()=>{delete priceInfo[i.key];act('item',{key:i.key,new_price:s.suggest,floor:s.suggest_floor})}},`Nächste Runde ${s.suggest} €, mindestens ${s.suggest_floor} €`):null))}}
+ return el('div',{className:'card item'+(ended?' ended':'')},el('img',{src:'img/'+i.key,alt:''}),box)}
+async function check(i,b){const q=prompt('Wonach suchen? Möglichst Marke und Modell.',i.title);if(!q)return;b.disabled=true;b.textContent='Suche …';const r=await call('price',{query:q});if(r)priceInfo[i.key]=r;draw()}
+$('live').onchange=e=>{if(e.target.checked&&!confirm('Ab jetzt werden fällige Anzeigen wirklich gelöscht und neu eingestellt. Kleinanzeigen erlaubt das laut Nutzungsbedingungen vermutlich nicht, dein Konto kann gesperrt werden. Einschalten?')){e.target.checked=false;return}act('live',{live:e.target.checked})};
+for(const b of['run','sync','login'])$(b).onclick=()=>act(b);
+async function poll(){if(document.activeElement?.type!=='number'){const j=await call('state');if(j){S=j;draw()}}}
+poll();setInterval(poll,4000);
+</script></body></html>
