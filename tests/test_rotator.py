@@ -19,7 +19,7 @@ def r(tmp_path, monkeypatch):
     (tmp_path / "options.json").write_text(json.dumps(dict(benutzername="a@b.c", passwort="x", uhrzeit="18:30",
         intervall_tage=14, senkung_prozent=10, mindestpreis_prozent=60, max_pro_lauf=4, max_anzeigen_30_tage=45)))
     rotator.write_configs()
-    rotator.state.update(rotator.load_state(), live=True)
+    rotator.state.update(rotator.load_state(), live=True, login_needed=False)
     return rotator
 
 
@@ -153,10 +153,23 @@ def test_ad_without_price(r):
     account(r, (1, "Geschenk", None, 20)); r.run_all(); assert set(acc(r)["ads"]) == {"900"}
 
 
-def test_login_error_stops_run(r):
+def test_blocked_login_is_tried_once_until_user_logs_in(r):
     account(r, (1, "Lampe", 100, 20), fault="login")
-    with pytest.raises(r.RotatorError): r.run_all()
+    with pytest.raises(r.RotatorError, match="vorübergehend gesperrt"): r.run_all()
+    for _ in range(2):
+        with pytest.raises(r.RotatorError, match="Anmelden"): r.run_all()
     assert acc(r)["calls"] == [["list", []]]
+    def finish():
+        while not r.job["needs_user"]: time.sleep(.1)
+        r.action("continue", {})
+    for fault, needed in (("login", True), (None, False)):
+        change(r, fault=fault); t = threading.Thread(target=finish); t.start(); r.login(); t.join()
+        assert r.state["login_needed"] is needed
+    r.run_all(); assert set(acc(r)["ads"]) == {"900"}
+
+
+def test_fresh_install_waits_for_login(r):
+    assert r.load_state()["login_needed"] is True
 
 
 def test_unreadable_list_never_counts_as_sold(r):

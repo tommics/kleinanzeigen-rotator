@@ -34,7 +34,7 @@ const vnc=()=>'http://'+location.hostname+':6080';
 function draw(){
  $('sum').textContent=`Täglich um ${S.time} Uhr · alle ${S.interval} Tage neu · je −${S.percent} % · noch ${Math.max(0,S.quota_left)} von ${S.quota} Anzeigen in 30 Tagen`;
  $('live').checked=S.live;$('livetext').textContent=S.live?'Fällige Artikel werden wirklich neu eingestellt.':'Testmodus: Im Protokoll steht nur, was passieren würde.';
- for(const b of['run','sync','login'])$(b).disabled=!!S.job||!S.configured;
+ for(const b of['run','sync','login'])$(b).disabled=!!S.job||!S.configured||(b!=='login'&&S.login_needed);
  const a=[];
  if(!S.configured)a.push(el('div',{className:'card warn'},'Bitte Benutzername und Passwort in der Konfiguration des Add-ons eintragen und es neu starten.'));
  if(S.needs_user)a.push(el('div',{className:'card warn'},el('strong',{},'Kleinanzeigen braucht dich'),
@@ -43,6 +43,7 @@ function draw(){
   el('div',{className:'row'},el('a',{className:'btn',href:vnc(),target:'_blank',rel:'noopener'},'Browser öffnen'),
    el('button',{className:'pri',onclick:()=>act('continue')},'Fertig'),el('button',{onclick:()=>act('cancel')},'Abbrechen'))));
  else if(S.job)a.push(el('div',{className:'card'},`${S.job} läuft …`,el('div',{className:'row'},el('button',{onclick:()=>act('cancel')},'Abbrechen'))));
+ if(S.configured&&S.login_needed&&!S.job)a.push(el('div',{className:'card warn'},el('strong',{},'Nicht angemeldet'),el('p',{},'Tippe auf „Anmelden“. Bis dahin ruht die Automatik. Zeigt Kleinanzeigen eine Sperre an, warte bis morgen und probiere es nicht mehrmals.')));
  $('alerts').replaceChildren(...a);
  $('items').replaceChildren(...(S.items.length?S.items.map(card):[el('div',{className:'card mut'},'Noch keine Artikel. Melde dich an und tippe auf „Abgleichen“.')]));
  $('log').textContent=S.log.slice().reverse().join('\n')}

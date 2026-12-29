@@ -24,12 +24,12 @@ if cmd == "list":
     if acc.get("captcha"):
         input("Press a key to continue... ")
     if fault == "login":
-        print("Login failed"); sys.exit(1)
+        print("[INFO] Logging in...\n[ERROR] STILL_ON_PASSWORD_PAGE + IP_RANGE_BLOCKED"); sys.exit(1)
     print("[INFO] Already logged in.")
     print("\n\n".join(f"ID: {i}\n  title: {a['title']}\n  status: {a['state']}\n  expires: 01.02.2027"
                       for i, a in acc["ads"].items()) or "No online ads found.")
 elif cmd == "login":
-    assert sys.stdin.isatty(); input("Press ENTER when done... ")
+    assert sys.stdin.isatty(); input("Press ENTER when done... "); sys.exit(1 if fault == "login" else 0)
 elif cmd == "download":
     for i in ids:
         a = acc["ads"].get(str(i))

@@ -63,9 +63,8 @@ def options():
 
 
 def load_state():
-    if STATE.exists():
-        return json.loads(STATE.read_text())
-    return {"live": False, "last_run": None, "items": {}, "old": {}, "published": [], "next_key": 1}
+    default = {"live": False, "last_run": None, "items": {}, "old": {}, "published": [], "next_key": 1, "login_needed": True}
+    return {**default, **(json.loads(STATE.read_text()) if STATE.exists() else {})}
 
 
 state = {}
@@ -207,12 +206,26 @@ def bot(command, *args, config="config.yaml"):
     """Startet Browser und Bot, gibt (Exitcode, Ausgabe) des Bots zurück."""
     if not options().get("benutzername") or not options().get("passwort"):
         raise RotatorError("Bitte zuerst Benutzername und Passwort in der Add-on-Konfiguration eintragen.")
+    if state["login_needed"] and command != "login":
+        raise RotatorError("Bitte zuerst im Add-on auf „Anmelden“ tippen.")
     job["cancel"] = False
     browser = start_browser()
     try:
-        return run_bot(command, *args, config=config)
+        code, out = run_bot(command, *args, config=config)
     finally:
         stop_browser(browser)
+    if command == "login":
+        state["login_needed"] = code != 0
+        save()
+    elif code and "Logging in..." in out and "Login confirmed." not in out:
+        # Nicht weiter probieren: Wiederholte Fehlversuche lösen bei Kleinanzeigen Sperren aus.
+        state["login_needed"] = True
+        save()
+        raise RotatorError(
+            "Kleinanzeigen hat Anmeldungen aus deinem Netz vorübergehend gesperrt. Bitte bis morgen warten und dich dann im Add-on neu "
+            "anmelden. Bis dahin ruht die Automatik." if "IP_RANGE_BLOCKED" in out else
+            "Die Anmeldung bei Kleinanzeigen ist fehlgeschlagen. Bitte im Add-on neu anmelden. Bis dahin ruht die Automatik.")
+    return code, out
 
 
 def run_bot(command, *args, config):
@@ -276,7 +289,7 @@ def parse_list(out):
 def fetch_online():
     code, out = bot("list")
     if code:
-        raise RotatorError("Anmeldung oder Abruf deiner Anzeigen fehlgeschlagen. Bitte im Add-on neu anmelden.")
+        raise RotatorError("Deine Anzeigen konnten nicht abgerufen werden. Details stehen im Protokoll des Add-ons.")
     return parse_list(out)
 
 
@@ -543,13 +556,16 @@ def run_all():
             if rotate(item):
                 done.append(f"{item['title']} ({item['price']} €)" if item["price"] else item["title"])
         except Exception as ex:  # ein Artikel darf die übrigen nicht blockieren
+            if state["login_needed"]:
+                failed.append(str(ex))
+                break
             item["fails"] += 1
             failed.append(f"{item['title']}: {ex}")
             if item["fails"] >= MAX_FAILS:
                 item["enabled"] = False
                 failed.append(f"{item['title']}: nach {MAX_FAILS} Fehlversuchen pausiert")
         save()
-    if done or state["old"]:
+    if (done or state["old"]) and not state["login_needed"]:
         sync()
     if done or failed:
         notify("\n".join(["Neu eingestellt: " + ", ".join(done)] * bool(done) + ["Fehler: " + "; ".join(failed)] * bool(failed)))
@@ -587,7 +603,7 @@ def scheduler():
     while True:
         try:
             now = datetime.now()
-            if (options().get("benutzername") and state["last_run"] != f"{now:%Y-%m-%d}"
+            if (not state["login_needed"] and options().get("benutzername") and state["last_run"] != f"{now:%Y-%m-%d}"
                     and f"{now:%H:%M}" >= options()["uhrzeit"] and start_job("Täglicher Lauf", run_all)):
                 state["last_run"] = f"{now:%Y-%m-%d}"
                 save()
@@ -677,7 +693,7 @@ def view():
                           "due": f"{due_on(item, opt):%d.%m.%Y}" if waiting else None})
         items.sort(key=lambda i: (i["status"] == "ended", i["published"]))
         password = DATA / ".vnc-password"
-        return {"items": items, "live": state["live"], "job": job["name"], "needs_user": job["needs_user"],
+        return {"items": items, "live": state["live"], "job": job["name"], "needs_user": job["needs_user"], "login_needed": state["login_needed"],
                 "configured": bool(opt.get("benutzername") and opt.get("passwort")),
                 "vnc_password": password.read_text().strip() if password.exists() else "",
                 "time": opt["uhrzeit"], "interval": opt["intervall_tage"], "percent": opt["senkung_prozent"],

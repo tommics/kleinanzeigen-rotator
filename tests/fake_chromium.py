@@ -8,4 +8,5 @@ port = int(next(a for a in sys.argv if "debugging-port" in a).split("=")[1])
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+HTTPServer.allow_reuse_address = True
 HTTPServer(("127.0.0.1", port), H).serve_forever()
